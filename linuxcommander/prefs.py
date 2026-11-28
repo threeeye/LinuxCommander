@@ -122,6 +122,7 @@ class PreferencesDialog(Gtk.Dialog):
         self.stack.add_titled(behavior, "behavior", "Behavior")
         self.stack.add_titled(self._build_folder_menu(), "folder_menu", "Folder Menu")
         self.stack.add_titled(self._build_hotlist(), "hotlist", "Hotlist")
+        self.stack.add_titled(self._build_connections(), "connections", "Connections")
         self.show_all()
         if page:
             self.stack.set_visible_child_name(page)
@@ -342,6 +343,25 @@ class PreferencesDialog(Gtk.Dialog):
             self.menu_checks[key] = check
         box.pack_start(_note("The hotlist is always shown. A check mark marks the folder the panel is in."),
                        False, False, 6)
+        return box
+
+    def _build_connections(self):
+        cfg = self.win.config
+        box = _page("Connections")
+        box.pack_start(_note("SSH / SFTP servers (Net → Connect to Server, Ctrl+N)."), False, False, 0)
+        for key, label, note in (
+                ("show_ssh_config_hosts", "_Show hosts from ~/.ssh/config",
+                 "Lists the hosts from your SSH config in the Connect to Server window and in the "
+                 "“Drives and mounts” menu. Your saved sites are always shown."),
+                ("disconnect_on_exit", "_Disconnect servers when Linux Commander closes",
+                 "Only servers connected from Linux Commander; connections made in Nemo stay open.")):
+            c = Gtk.CheckButton.new_with_mnemonic(label)
+            c.set_active(cfg[key])
+            box.pack_start(c, False, False, 0)
+            n = _note(note)
+            n.set_margin_start(28)
+            box.pack_start(n, False, False, 0)
+            self.bool_checks[key] = c
         return box
 
     def _build_hotlist(self):

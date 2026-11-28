@@ -42,6 +42,16 @@ Settings are stored in `~/.config/linuxcommander/config.json`: open tabs, sort o
 - Command line: typing in the file list goes there, and commands run in the active folder
 - Directory hotlist (Ctrl+D), which also lists your Nemo/GTK bookmarks. Back/forward history per tab.
 - Panels refresh automatically when a folder changes on disk
+- **SSH / SFTP connections** (Net → Connect to Server, Ctrl+N), like WinSCP. A site manager saves your servers
+  (host, port, user, start folder), and hosts from `~/.ssh/config` are listed automatically. Keys, ssh-agent and
+  `~/.ssh/config` are used as-is. Passwords are asked for by the system dialog, which can keep them in the keyring.
+  Linux Commander itself never stores them. A connected server works like any other folder: copy/move between
+  local and remote, view, edit and rename. The path bar shows `sftp://user@host/folder`, and you can type such an
+  address there (or `ssh://…`) to connect. F9 opens an SSH session in the same remote folder. Remote folders can go in
+  the hotlist, and opening one later reconnects automatically. Servers are also listed in the drive menu (connect or
+  disconnect). Closing Linux Commander disconnects the servers it connected; Nemo's connections are left open.
+  Preferences → Connections can turn that off and can hide the `~/.ssh/config` hosts. Uses GVFS, the same SFTP
+  backend as Nemo's "Connect to Server".
 
 ## Keyboard
 
@@ -56,7 +66,8 @@ Settings are stored in `~/.config/linuxcommander/config.json`: open tabs, sort o
 | F7 | New folder |
 | F8 or Del | Move to Trash |
 | Shift+F8 or Shift+Del | Delete permanently |
-| F9 | Terminal in the current folder |
+| F9 | Terminal in the current folder (on a server: SSH session there) |
+| Ctrl+N / Ctrl+Shift+N | Connect to an SSH/SFTP server / disconnect |
 | Insert / Space | Mark (Space on a folder calculates its size) |
 | Right Alt+Right Shift+Enter | Calculate the size of every folder shown in the active panel |
 | Middle click on a tab | Close that tab |
@@ -91,6 +102,8 @@ linuxcommander/
   panel.py     one file panel (listing, sorting, marking, drive menu, watching)
   fileops.py   threaded copy / move / trash / delete with progress and conflict handling
   viewer.py    F3 viewer
+  remote.py    SSH/SFTP connections through GVFS
+  sites.py     SSH/SFTP site manager dialog
   dialogs.py   small modal dialogs
   utils.py     helpers (sizes, icons, mounts, terminal detection)
   config.py    JSON settings
@@ -100,4 +113,4 @@ linuxcommander/
 
 Archive browsing (zip/tar as folders), multi-rename tool (Ctrl+M), find files (Alt+F7),
 folder compare/sync, drag & drop between panels and to other apps, file clipboard that works with Nemo,
-SFTP/network connections via GIO, custom columns and color rules, a configurable button bar.
+custom columns and color rules, a configurable button bar.

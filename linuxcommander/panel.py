@@ -8,7 +8,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from . import dialogs
+from . import dialogs, remote
 from .utils import (HOME, ICON_FOLDER, ICON_UP, display_name, group_digits, human_size,
                     icon_for_file, mount_point_of, natural_key, split_ext, tree_size)
 
@@ -231,7 +231,20 @@ class Panel(Gtk.Box):
         return False
 
     def tab_title(self):
-        return display_name(os.path.basename(self.path) or "/") if self.path else "?"
+        if not self.path:
+            return "?"
+        info = remote.remote_info(self.path)
+        if info and self.path == info["root"]:
+            return info["host"]
+        return display_name(os.path.basename(self.path) or "/")
+
+    def shown_path(self, path=None):
+        """The folder as the user sees it (remote folders as sftp://user@host/folder)."""
+        return display_name(remote.pretty_path(self.path if path is None else path))
+
+    def remote_root(self):
+        info = remote.remote_info(self.path)
+        return info["root"] if info else None
 
     # ------------------------------------------------------------ navigation
 
@@ -239,7 +252,17 @@ class Panel(Gtk.Box):
         return os.path.join(self.path, name)
 
     def chdir(self, path, select=None, add_history=True, quiet=False, keep_scroll=False):
+        uri = remote.normalize_uri(path)
+        if uri is not None:  # sftp://… / ssh://… : connect first, then come back here with the local path
+            if not quiet:
+                self.win.connect_uri(uri, self, select=select)
+            return False
         path = os.path.normpath(os.path.abspath(os.path.expanduser(path)))
+        info = remote.remote_info(path)
+        if info and not quiet and not os.path.isdir(info["root"]):
+            # a folder on a server that is no longer connected (hotlist, history, saved tab): reconnect
+            self.win.connect_uri(remote.info_uri(info), self, select=select)
+            return False
         if path != self.path:
             self.qs_close()
         if self._renaming is not None:
@@ -271,7 +294,7 @@ class Panel(Gtk.Box):
         if scroll is not None:
             GLib.idle_add(self.scroller.get_vadjustment().set_value, scroll)
         if not self.path_entry.has_focus():
-            self.path_entry.set_text(display_name(path))
+            self.path_entry.set_text(self.shown_path())
         if not same:
             self._update_header()
             self._watch()
@@ -281,6 +304,9 @@ class Panel(Gtk.Box):
 
     def reload(self, select=None):
         p = self.path
+        root = self.remote_root()
+        if root and not os.path.isdir(root):  # the server was disconnected
+            p = HOME
         while p != "/" and not os.path.isdir(p):
             p = os.path.dirname(p)
         if p != self.path:
@@ -290,7 +316,7 @@ class Panel(Gtk.Box):
             self._update_header()
 
     def go_up(self):
-        if self.path == "/":
+        if self.path == "/" or self.path == self.remote_root():
             return
         self.chdir(os.path.dirname(self.path), select=os.path.basename(self.path))
 
@@ -317,7 +343,7 @@ class Panel(Gtk.Box):
                 entries = list(it)
         except OSError as e:
             if not quiet:
-                dialogs.error(self.win, "Cannot open folder", f"{display_name(path)}\n{e.strerror}")
+                dialogs.error(self.win, "Cannot open folder", f"{self.shown_path(path)}\n{e.strerror}")
             return None
         show_hidden = self.win.config["show_hidden"]
         items = []
@@ -348,6 +374,11 @@ class Panel(Gtk.Box):
 
     def _on_path_activate(self, entry):
         text = os.path.expanduser(entry.get_text().strip())
+        if remote.normalize_uri(text) is not None:
+            entry.set_text(self.shown_path())
+            self.chdir(text)
+            self.tree.grab_focus()
+            return
         if not os.path.isabs(text):
             text = os.path.join(self.path, text)
         if os.path.isdir(text):
@@ -356,14 +387,14 @@ class Panel(Gtk.Box):
             self.chdir(os.path.dirname(text), select=os.path.basename(text))
         else:
             dialogs.error(self.win, "Folder not found", display_name(text))
-            entry.set_text(display_name(self.path))
+            entry.set_text(self.shown_path())
             return
-        entry.set_text(display_name(self.path))
+        entry.set_text(self.shown_path())
         self.tree.grab_focus()
 
     def _on_path_key(self, entry, ev):
         if ev.keyval == Gdk.KEY_Escape:
-            entry.set_text(display_name(self.path))
+            entry.set_text(self.shown_path())
             self.tree.grab_focus()
             return True
         return False
@@ -403,7 +434,7 @@ class Panel(Gtk.Box):
     def _populate(self, select=None, fallback_row=0):
         self.items = self._sorted(self.items)
         self.row_of = {}
-        has_up = self.path != "/"
+        has_up = self.path != "/" and self.path != self.remote_root()
         self.tree.set_model(None)
         self.store.clear()
         if has_up:
@@ -412,6 +443,7 @@ class Panel(Gtk.Box):
             self.store.append(self._row(i, it))
             self.row_of[it.name] = i + has_up
         self.tree.set_model(self.store)
+        self._update_sort_indicators()  # GTK clears the header arrows when the model is detached
         n = len(self.store)
         if n:
             row = self.row_of.get(select) if select is not None else None
@@ -622,7 +654,7 @@ class Panel(Gtk.Box):
 
     def _update_tab(self):
         self.tab_label.set_text(self.tab_title())
-        self.tab_widget.set_tooltip_text(f"{display_name(self.path)}\nMiddle-click to close")
+        self.tab_widget.set_tooltip_text(f"{self.shown_path()}\nMiddle-click to close")
 
     # ------------------------------------------------------------ watching
 
@@ -923,7 +955,8 @@ class Panel(Gtk.Box):
         add("/   File System", "drive-harddisk", lambda: self.chdir("/"))
         add("~   Home", "user-home", lambda: self.chdir(HOME))
         vm = Gio.VolumeMonitor.get()
-        mounts = [m for m in vm.get_mounts() if not m.is_shadowed() and m.get_root().get_path()]
+        mounts = [m for m in vm.get_mounts() if not m.is_shadowed() and m.get_root().get_path()
+                  and m.get_root().get_uri_scheme() != "sftp"]
         volumes = [v for v in vm.get_volumes() if v.get_mount() is None and v.can_mount()]
         if mounts or volumes:
             menu.append(Gtk.SeparatorMenuItem())
@@ -932,6 +965,26 @@ class Panel(Gtk.Box):
             add(f"{m.get_name()}   ({display_name(root)})", m.get_icon(), lambda r=root: self.chdir(r))
         for v in volumes:
             add(f"Mount “{v.get_name()}”", v.get_icon(), lambda v=v: self._mount_volume(v))
+
+        # --- SSH / SFTP: connected servers, then saved sites
+        menu.append(Gtk.SeparatorMenuItem())
+        connected = remote.connected_servers()
+        live = set()
+        for _name, root, info in connected:
+            live.add((info["host"], info["user"], info["port"]))
+            add(f"{remote.server_label(info)}   (connected)", "network-server", lambda r=root: self.chdir(r))
+        cfg_hosts = remote.ssh_config_hosts() if self.win.config["show_ssh_config_hosts"] else []
+        sites = self.win.config["sites"] + [s for s in cfg_hosts
+                                            if not any(x["host"] == s["host"] for x in self.win.config["sites"])]
+        for site in sites:
+            key = (site["host"], site.get("user", ""), int(site.get("port") or 22))
+            if key in live:
+                continue
+            add(remote.site_label(site), "network-workgroup", lambda s=site: self.win.connect_site(s, self))
+        for _name, root, info in connected:
+            add(f"Disconnect {remote.server_label(info)}", "network-offline",
+                lambda i=info: self.win.disconnect_server(i))
+        add("Connect to Server…   (Ctrl+N)", "network-server", lambda: self.win.act_connect(self))
         menu.show_all()
         menu.attach_to_widget(self.drive_btn, None)
         self._menu = menu

@@ -33,6 +33,10 @@ DEFAULTS = {
     "menu_show_parents": True,
     "menu_show_recent": True,
     "menu_show_bookmarks": True,
+    # Saved SSH/SFTP sites: {"name", "host", "port", "user", "path"}. Passwords are never stored here.
+    "sites": [],
+    "show_ssh_config_hosts": True,  # list ~/.ssh/config hosts in Connect to Server and the drive menu
+    "disconnect_on_exit": True,  # disconnect servers this app connected when it closes
 }
 
 
@@ -65,6 +69,17 @@ def load():
         elif isinstance(entry, dict) and isinstance(entry.get("path"), str):
             hotlist.append({"name": str(entry.get("name") or ""), "path": entry["path"]})
     cfg["hotlist"] = hotlist
+    sites = []
+    for s in cfg["sites"]:
+        if isinstance(s, dict) and isinstance(s.get("host"), str) and s["host"].strip():
+            try:
+                port = int(s.get("port") or 22)
+            except (TypeError, ValueError):
+                port = 22
+            sites.append({"name": str(s.get("name") or ""), "host": s["host"].strip(),
+                          "port": port if 0 < port < 65536 else 22,
+                          "user": str(s.get("user") or ""), "path": str(s.get("path") or "")})
+    cfg["sites"] = sites
     return cfg
 
 
@@ -72,7 +87,10 @@ def save(cfg):
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = CONFIG_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        # owner-only (600): the file lists servers, user names and folders
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)  # also if a stale .tmp with other permissions was left behind
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
         os.replace(tmp, CONFIG_FILE)
     except OSError as e:

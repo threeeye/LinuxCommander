@@ -134,7 +134,17 @@ def mount_point_of(path):
 
 def hotlist_label(entry):
     """A hotlist entry's custom name, or by default the folder's own name (not the whole path)."""
-    return entry.get("name") or display_name(os.path.basename(entry["path"].rstrip("/")) or "/")
+    if entry.get("name"):
+        return entry["name"]
+    from . import remote
+    path = entry["path"]
+    if remote.normalize_uri(path) is not None:  # sftp://user@host/folder -> "folder", or "host" for /
+        u = remote.urlsplit(remote.normalize_uri(path))
+        return display_name(os.path.basename(remote.unquote(u.path).rstrip("/")) or u.hostname or path)
+    info = remote.remote_info(path)
+    if info and path == info["root"]:
+        return info["host"]
+    return display_name(os.path.basename(path.rstrip("/")) or "/")
 
 
 # ---------------------------------------------------------------- physical key state

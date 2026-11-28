@@ -6,10 +6,11 @@ import threading
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import APP_NAME, __version__, config, dialogs
+from . import APP_NAME, __version__, config, dialogs, remote
 from .fileops import FileOperation
 from .panel import Panel
 from .prefs import PreferencesDialog, build_css
+from .sites import SiteManager
 from .tray import TrayIcon
 
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "linux-commander.svg")
@@ -58,6 +59,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self._cmd_hist_pos = None
         self._last_mask = "*.*"
         self._held = set()  # keyvals currently held down (to tell right Alt/Shift from left)
+        self._my_servers = []  # servers this app connected (remote_info dicts), disconnected on exit
+        self._closing = False
 
         screen = Gdk.Screen.get_default()
         provider = Gtk.CssProvider()
@@ -175,6 +178,8 @@ class MainWindow(Gtk.ApplicationWindow):
         A("copy_paths", "Copy Full _Path(s)", ["<Ctrl><Shift>c"], self.act_copy_paths)
         A("help", "_Keyboard Shortcuts", ["F1"], self.act_help)
         A("prefs", "_Preferences…", [], self.act_prefs)
+        A("connect", "_Connect to Server…", ["<Ctrl>n"], lambda: self.act_connect())
+        A("disconnect", "_Disconnect", ["<Ctrl><Shift>n"], self.act_disconnect)
         A("calc_all", "Calculate All Folder _Sizes   (Right Alt+Right Shift+Enter)", [],
           lambda: ap().calc_all_dir_sizes())
         # --- only while the file list has focus
@@ -234,6 +239,7 @@ class MainWindow(Gtk.ApplicationWindow):
         menu("_Mark", ["mark_group", "unmark_group", "mark_all", "unmark_all", "invert", None, "copy_paths"])
         menu("_Navigate", ["back", "forward", "up", "root", "home", "focus_path", None, "hotlist",
                            "drives_left", "drives_right", None, "swap", "target_eq", "open_left", "open_right"])
+        menu("N_et", ["connect", "disconnect"])
         self.hidden_mi = Gtk.CheckMenuItem.new_with_mnemonic(self.actions["hidden"][0])
         self.hidden_mi.get_child().set_accel(*self.actions["hidden"][1][0])
         self.hidden_mi.set_active(self.config["show_hidden"])
@@ -273,6 +279,7 @@ class MainWindow(Gtk.ApplicationWindow):
         btn(icon("object-flip-horizontal", "view-dual", "view-refresh"), "swap")
         btn(icon("tab-new", "list-add"), "newtab")
         tb.insert(Gtk.SeparatorToolItem(), -1)
+        btn(icon("network-server", "network-workgroup"), "connect", important=True)
         btn(icon("utilities-terminal"), "terminal")
         tb.insert(Gtk.SeparatorToolItem(), -1)
         self.hidden_tb = Gtk.ToggleToolButton(icon_name=icon("view-reveal-symbolic", "view-hidden", "dialog-information"),
@@ -365,8 +372,8 @@ class MainWindow(Gtk.ApplicationWindow):
                 p.set_active_look(side == self.active_side)
         p = self.active_panel()
         if p is not None and p.path:
-            self.cmd_label.set_text(display_name(p.path) + " >")
-            self.set_title(f"{display_name(p.path)} — {APP_NAME}")
+            self.cmd_label.set_text(p.shown_path() + " >")
+            self.set_title(f"{p.shown_path()} — {APP_NAME}")
 
     def act_newtab(self):
         p = self.active_panel()
@@ -645,14 +652,82 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def act_terminal(self):
         p = self.active_panel()
-        argv = terminal_argv(p.path)
+        info = remote.remote_info(p.path)
+        cwd = HOME if info else p.path
+        # on a server: open an SSH session in the same folder (like WinSCP's "Open in PuTTY")
+        argv = terminal_argv(cwd, remote.ssh_terminal_command(info) if info else None)
         if argv is None:
             dialogs.error(self, "No terminal emulator found")
             return
         try:
-            _spawn(argv, p.path)
+            _spawn(argv, cwd)
         except OSError as e:
             dialogs.error(self, "Could not start terminal", str(e))
+
+    # ================================================================ SSH / SFTP
+
+    def act_connect(self, panel=None):
+        panel = panel or self.active_panel()
+        site = SiteManager(self).run_dialog()
+        if site:
+            self.connect_site(site, panel)
+
+    def connect_site(self, site, panel):
+        self.connect_uri(remote.site_uri(site), panel)
+
+    def connect_uri(self, uri, panel, select=None):
+        """Connect to an sftp:// URI and show it in panel once connected."""
+        panel.status.set_text(f"Connecting to {display_name(remote.pretty_path(uri))} …")
+        self.focus_panel(panel)
+
+        def done(path, error, new=False):
+            info = remote.remote_info(path) if path else None
+            if new and info and not any(remote.same_server(info, s) for s in self._my_servers):
+                self._my_servers.append(info)
+            if path is None:
+                panel._update_status()
+                if error:
+                    dialogs.error(self, "Could not connect", f"{remote.pretty_path(uri)}\n\n{error}")
+                return
+            # the FUSE folder can take a moment to appear after the mount completes
+            def go(tries=[0]):
+                if os.path.isdir(path) or tries[0] >= 20:
+                    if not panel.chdir(path, select=select):
+                        panel._update_status()
+                    self.focus_panel(panel)
+                    return False
+                tries[0] += 1
+                return True
+            if go():
+                GLib.timeout_add(100, go)
+
+        remote.connect(self, uri, done)
+
+    def act_disconnect(self):
+        info = remote.remote_info(self.active_panel().path)
+        if info is None:
+            servers = remote.connected_servers()
+            if len(servers) != 1:
+                dialogs.error(self, "Not connected", "The active panel isn't showing a server. "
+                              "Use the drive menu to disconnect a specific server.")
+                return
+            info = servers[0][2]
+        self.disconnect_server(info)
+
+    def disconnect_server(self, info):
+        """Leave every tab that shows this server (to its last local folder), then disconnect."""
+        for p in list(self.all_panels()):
+            if remote.same_server(remote.remote_info(p.path), info):
+                back = next((h for h in reversed(p.history) if remote.remote_info(h) is None
+                             and os.path.isdir(h)), HOME)
+                p.chdir(back, quiet=True)
+
+        self._my_servers = [s for s in self._my_servers if not remote.same_server(s, info)]
+
+        def done(error):
+            if error:
+                dialogs.error(self, "Could not disconnect", error)
+        remote.disconnect(self, info, done)
 
     # ================================================================ file operations
 
@@ -777,7 +852,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _folder_item(self, label, path, p):
         """Menu entry that opens path; it shows a check mark when the panel is already in that folder."""
         item = Gtk.CheckMenuItem.new_with_label(label)
-        item.set_active(os.path.normpath(os.path.expanduser(path)) == p.path)
+        item.set_active(remote.same_folder(path, p.path))
         item.connect("activate", lambda *_: p.chdir(path))
         return item
 
@@ -788,7 +863,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self._menu_heading(menu, "Hotlist   (right-click an entry to edit it)")
             for entry in hot:
                 item = self._folder_item(hotlist_label(entry), entry["path"], p)
-                item.set_tooltip_text(display_name(entry["path"]))
+                item.set_tooltip_text(display_name(remote.pretty_path(entry["path"])))
                 entry_of[item] = entry
                 menu.append(item)
         bookmarks = read_gtk_bookmarks() if self.config["menu_show_bookmarks"] else []
@@ -800,13 +875,14 @@ class MainWindow(Gtk.ApplicationWindow):
                 menu.append(self._folder_item(label, path, p))
         if hot or bookmarks:
             menu.append(Gtk.SeparatorMenuItem())
-        current = next((e for e in hot if os.path.normpath(e["path"]) == p.path), None)
+        current = next((e for e in hot if remote.same_folder(e["path"], p.path)), None)
         if current is not None:
             menu.append(self._menu_item("_Remove current folder from hotlist",
                                         cb=lambda: (hot.remove(current), self.save_config())))
         else:
             menu.append(self._menu_item("_Add current folder to hotlist",
-                                        cb=lambda: (hot.append({"name": "", "path": p.path}), self.save_config())))
+                                        cb=lambda: (hot.append({"name": "", "path": remote.storable_path(p.path)}),
+                                                    self.save_config())))
         menu.append(self._menu_item("_Edit hotlist…", cb=lambda: self.act_prefs("hotlist")))
 
         def on_release(m, ev):
@@ -833,7 +909,8 @@ class MainWindow(Gtk.ApplicationWindow):
         default_name = hotlist_label({"name": "", "path": entry["path"]})
         name = Gtk.Entry(text=entry["name"], activates_default=True, width_chars=40,
                          placeholder_text=f"{default_name}  (folder name)")
-        path = Gtk.Entry(text=display_name(entry["path"]), activates_default=True, width_chars=40)
+        path = Gtk.Entry(text=display_name(remote.pretty_path(entry["path"])), activates_default=True,
+                         width_chars=40)
         grid.attach(Gtk.Label(label="Name:", xalign=0), 0, 0, 1, 1)
         grid.attach(name, 1, 0, 1, 1)
         grid.attach(Gtk.Label(label="Folder:", xalign=0), 0, 1, 1, 1)
@@ -851,7 +928,7 @@ class MainWindow(Gtk.ApplicationWindow):
             if entry in hot:
                 hot.remove(entry)
         elif resp == Gtk.ResponseType.OK and new_path:
-            new_path = os.path.normpath(os.path.expanduser(new_path))
+            new_path = remote.storable_path(new_path)
             entry["path"] = new_path
             entry["name"] = "" if new_name == hotlist_label({"name": "", "path": new_path}) else new_name
         else:
@@ -873,15 +950,16 @@ class MainWindow(Gtk.ApplicationWindow):
 
         if cfg["menu_show_parents"]:
             self._menu_heading(menu, "Parent folders")
-            parts, cur = [], p.path
+            parts, cur, root = [], p.path, p.remote_root()
             while True:
                 parts.append(cur)
                 parent = os.path.dirname(cur)
-                if parent == cur:
+                if parent == cur or cur == root:
                     break
                 cur = parent
             for depth, path in enumerate(reversed(parts)):
-                label = "  " + "   " * depth + (display_name(os.path.basename(path)) or "/")
+                name = p.shown_path(path) if path == root else (display_name(os.path.basename(path)) or "/")
+                label = "  " + "   " * depth + name
                 item = self._menu_item(label, cb=go(path), mnemonic=False)
                 if path == p.path:
                     item.get_child().set_markup(f"<b>{GLib.markup_escape_text(label)}</b>")
@@ -899,7 +977,7 @@ class MainWindow(Gtk.ApplicationWindow):
             if recent:
                 self._menu_heading(menu, "Recent folders")
                 for path in recent:
-                    menu.append(self._menu_item(f"  {display_name(path)}", cb=go(path), mnemonic=False))
+                    menu.append(self._menu_item(f"  {p.shown_path(path)}", cb=go(path), mnemonic=False))
                 menu.append(Gtk.SeparatorMenuItem())
 
         self._add_hotlist_items(menu, p)
@@ -1009,7 +1087,30 @@ class MainWindow(Gtk.ApplicationWindow):
             cfg = self.config
             self.tray.set_visible(cfg["minimize_to_tray"] and (cfg["tray_always"] or not self.get_visible()))
 
+    def _open_dialogs(self, modal_only=False):
+        """Visible windows that belong to this one (dialogs, and dialogs opened from those dialogs)."""
+        result, parents = [], {self}
+        changed = True
+        while changed:
+            changed = False
+            for w in Gtk.Window.list_toplevels():
+                if w not in parents and w.get_transient_for() in parents and w.get_visible():
+                    parents.add(w)
+                    result.append(w)
+                    changed = True
+        return [w for w in result if w.get_modal()] if modal_only else result
+
+    def _raise_dialogs(self, dialogs_=None):
+        for d in dialogs_ if dialogs_ is not None else self._open_dialogs():
+            d.show()
+            d.deiconify()
+            d.present()
+
     def _on_window_state(self, _w, ev):
+        if (ev.changed_mask & Gdk.WindowState.ICONIFIED and not ev.new_window_state & Gdk.WindowState.ICONIFIED
+                and self._open_dialogs()):
+            # restored from the taskbar: bring back dialogs the window manager minimized with us
+            GLib.idle_add(lambda: self._raise_dialogs() and False)
         if (self.config["minimize_to_tray"] and self.tray is not None and not self._restoring
                 and ev.changed_mask & Gdk.WindowState.ICONIFIED
                 and ev.new_window_state & Gdk.WindowState.ICONIFIED):
@@ -1023,6 +1124,12 @@ class MainWindow(Gtk.ApplicationWindow):
         return False
 
     def _hide_to_tray(self):
+        if self._open_dialogs():
+            # A dialog is open (e.g. Connect to Server). Hiding it would cancel it, and hiding only the
+            # main window leaves the dialog minimized out of sight, blocking the window. So stay on the
+            # taskbar this time; restoring brings the dialog back too.
+            self.iconify()
+            return False
         self._hidden_pos = self.get_position()
         self.hide()
         self._update_tray_visibility()
@@ -1037,6 +1144,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.move(*self._hidden_pos)
         self.deiconify()
         self.present()
+        self._raise_dialogs()
         self._update_tray_visibility()
 
         def done():
@@ -1046,7 +1154,9 @@ class MainWindow(Gtk.ApplicationWindow):
         GLib.timeout_add(800, done)
 
     def toggle_from_tray(self):
-        if self.get_visible():
+        if self.get_visible() and self._open_dialogs():
+            self.restore_from_tray()  # minimized to the taskbar with a dialog open: bring both back
+        elif self.get_visible():
             self._hide_to_tray()
         else:
             self.restore_from_tray()
@@ -1054,7 +1164,17 @@ class MainWindow(Gtk.ApplicationWindow):
     def _quit_from_tray(self):
         if not self.get_visible():
             self.restore_from_tray()
-        self.close()
+        # Close open dialogs first; a running modal dialog would otherwise block closing the window.
+        modal = self._open_dialogs(modal_only=True)
+        for d in reversed(modal):
+            if isinstance(d, Gtk.Dialog):
+                d.response(Gtk.ResponseType.DELETE_EVENT)
+            else:
+                d.destroy()
+        if modal:
+            GLib.timeout_add(150, lambda: self._quit_from_tray() and False)
+        else:
+            self.close()
 
     def act_about(self):
         d = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME, version=__version__,
@@ -1066,12 +1186,48 @@ class MainWindow(Gtk.ApplicationWindow):
     # ================================================================ shutdown
 
     def _on_delete(self, *_):
+        modal = self._open_dialogs(modal_only=True)
+        if modal:
+            self._raise_dialogs(modal)  # answer the open dialog first (it may be minimized or behind)
+            return True
+        if not self._closing and self.config["disconnect_on_exit"] and self._disconnect_all_then_close():
+            return True  # closes once the servers are disconnected
         self.save_config()
         for p in self.all_panels():
             p.stop_watching()
         if self.tray is not None:
             self.tray.set_visible(False)
         return False
+
+    def _disconnect_all_then_close(self):
+        """Disconnect the servers this app connected, then close the window. False if there are none."""
+        live = [i for _n, _r, i in remote.connected_servers()]
+        servers = [s for s in self._my_servers if any(remote.same_server(s, i) for i in live)]
+        if not servers:
+            return False
+        self.save_config()  # remember tabs before the panels leave the remote folders
+        self._closing = True
+        for p in list(self.all_panels()):
+            if remote.remote_info(p.path):
+                p.stop_watching()
+        self.hide()
+        pending = [len(servers)]
+
+        def finish():
+            if pending[0] >= 0:
+                pending[0] = -1
+                self.close()
+            return False
+
+        def done(_error):
+            pending[0] -= 1
+            if pending[0] == 0:
+                finish()
+
+        for s in servers:
+            remote.disconnect(None, s, done)
+        GLib.timeout_add(5000, finish)  # don't hang on an unreachable server
+        return True
 
     def save_config(self):
         cfg = self.config

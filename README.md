@@ -1,8 +1,7 @@
-# Linux Commander
+# LinuxCommander
 
 A native, dual-pane, keyboard-driven file manager for Linux, inspired by Total Commander.
-It's built with Python 3 and GTK 3 (PyGObject), the same toolkit Cinnamon and Nemo use, so it follows your
-theme, icons and default applications. Linux Mint needs no extra packages.
+It's built with Python 3 and GTK 3 (PyGObject).
 
 ## Run
 

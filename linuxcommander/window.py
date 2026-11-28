@@ -1,12 +1,13 @@
 """Main window: two tabbed panels, command line, function-key bar."""
 import os
 import shlex
+import sys
 import subprocess
 import threading
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import APP_NAME, __version__, config, dialogs, remote
+from . import APP_NAME, REPO, __version__, config, dialogs, remote, updates
 from .fileops import FileOperation
 from .panel import Panel
 from .prefs import PreferencesDialog, build_css
@@ -246,7 +247,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.hidden_mi.connect("toggled", lambda w: self.set_show_hidden(w.get_active()))
         menu("_View", [self.hidden_mi, None, "sort_name", "sort_ext", "sort_size", "sort_date", None,
                        "calc_all", "refresh", None, "newtab", "closetab", "nexttab", "prevtab", None, "prefs"])
-        menu("_Help", ["help", self._menu_item("_About", cb=self.act_about)])
+        menu("_Help", ["help", None, self._menu_item("Check for _Updates…", cb=self.act_check_updates),
+                       self._menu_item("_About", cb=self.act_about)])
         return mb
 
     def _build_toolbar(self):
@@ -1176,8 +1178,22 @@ class MainWindow(Gtk.ApplicationWindow):
         else:
             self.close()
 
+    def act_check_updates(self):
+        updates.UpdateDialog(self)
+
+    def restart(self):
+        """Close normally (saving settings, disconnecting servers), then start again. The new process waits
+        until this one has exited, because only one instance can run at a time."""
+        launcher = os.path.join(updates.SRC_DIR, "linux-commander")
+        script = 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2" "$3"'
+        subprocess.Popen(["sh", "-c", script, "sh", str(os.getpid()), sys.executable, launcher],
+                         start_new_session=True, stdin=subprocess.DEVNULL)
+        self._quit_from_tray()  # same as Quit: closes open dialogs first
+
     def act_about(self):
-        d = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME, version=__version__,
+        d = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME,
+                            version=updates.version_string(), website=f"https://github.com/{REPO}",
+                            website_label="GitHub page",
                             logo=GdkPixbuf.Pixbuf.new_from_file_at_size(ICON_FILE, 128, 128),
                             comments="A dual-pane, keyboard-driven file manager\ninspired by Total Commander.")
         d.run()

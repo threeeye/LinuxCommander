@@ -53,6 +53,10 @@ Settings are stored in `~/.config/linuxcommander/config.json`: open tabs, sort o
   Preferences → Connections can turn that off and can hide the `~/.ssh/config` hosts. Uses GVFS, the same SFTP
   backend as Nemo's "Connect to Server".
 
+- Help → Check for Updates. When running from a git clone (the normal install), it lists the new changes on
+  GitHub, and *Update Now* updates in place (`git pull --ff-only`) and restarts. Other copies are compared with the
+  latest GitHub release, with a link to its download page.
+
 ## Keyboard
 
 | Key | Action |

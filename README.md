@@ -135,4 +135,8 @@ custom columns and color rules, a configurable button bar.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Copyright (C) 2026 threeeye
+
+Linux Commander is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option)
+any later version. It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for details.

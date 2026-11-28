@@ -1247,6 +1247,7 @@ class MainWindow(Gtk.ApplicationWindow):
         d = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME,
                             version=updates.version_string(), website=f"https://github.com/{REPO}",
                             website_label="GitHub page", license_type=Gtk.License.GPL_3_0,
+                            copyright="Copyright © 2026 threeeye",
                             logo=GdkPixbuf.Pixbuf.new_from_file_at_size(ICON_FILE, 128, 128),
                             comments="A dual-pane, keyboard-driven file manager\ninspired by Total Commander.")
         d.run()

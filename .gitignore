@@ -12,3 +12,9 @@ dist/
 .claude/
 *.swp
 *~
+
+# Flatpak builds
+build-dir/
+.flatpak-builder/
+repo/
+*.flatpak

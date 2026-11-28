@@ -12,6 +12,18 @@ It's built with Python 3 and GTK 3 (PyGObject).
 
 Settings are stored in `~/.config/linuxcommander/config.json`: open tabs, sort order, window size, hotlist and command history.
 
+### Flatpak
+
+```bash
+flatpak/build.sh            # build and install for your user (needs org.flatpak.Builder and org.gnome.Sdk//51)
+flatpak/build.sh --bundle   # also writes linux-commander.flatpak, a single file to share
+flatpak run io.github.threeeye.LinuxCommander
+```
+
+The Flatpak works on any distro. The terminal, command line, editor and ssh run on the real system through
+`flatpak-spawn --host`, so they behave as in the native version. Its settings are kept separately in
+`~/.var/app/io.github.threeeye.LinuxCommander/`.
+
 ## Features
 
 - Two panels, each with tabs, a path bar, a drive/mount menu (it can mount USB drives) and free-space info
@@ -111,6 +123,8 @@ linuxcommander/
   dialogs.py   small modal dialogs
   utils.py     helpers (sizes, icons, mounts, terminal detection)
   config.py    JSON settings
+  updates.py   Help → Check for Updates
+flatpak/       Flatpak recipe, desktop entry, AppStream metadata and build script
 ```
 
 ## Ideas for next steps
@@ -118,3 +132,7 @@ linuxcommander/
 Archive browsing (zip/tar as folders), multi-rename tool (Ctrl+M), find files (Alt+F7),
 folder compare/sync, drag & drop between panels and to other apps, file clipboard that works with Nemo,
 custom columns and color rules, a configurable button bar.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

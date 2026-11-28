@@ -7,6 +7,35 @@ import stat
 from gi.repository import Gio
 
 HOME = os.path.expanduser("~")
+IN_FLATPAK = os.path.exists("/.flatpak-info")
+# The desktop's own settings folder (inside Flatpak, XDG_CONFIG_HOME points into the sandbox instead).
+HOST_CONFIG = os.path.join(HOME, ".config") if IN_FLATPAK else (os.environ.get("XDG_CONFIG_HOME")
+                                                               or os.path.join(HOME, ".config"))
+
+
+def host_argv(argv, cwd=None):
+    """argv that runs a program on the real system. Inside Flatpak, programs (terminal, editor, the command
+    line, ssh) live outside the sandbox and are started through flatpak-spawn --host."""
+    if not IN_FLATPAK:
+        return list(argv)
+    pre = ["flatpak-spawn", "--host"]
+    if cwd:
+        pre.append(f"--directory={cwd}")
+    return pre + list(argv)
+
+
+def host_which(names):
+    """The first of these programs that exists on the real system (also from inside Flatpak)."""
+    if not IN_FLATPAK:
+        return next((n for n in names if shutil.which(n)), None)
+    import subprocess
+    script = 'for t in "$@"; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; exit 0; }; done; exit 1'
+    try:
+        r = subprocess.run(host_argv(["sh", "-c", script, "sh", *names]), capture_output=True, text=True,
+                           timeout=5, stdin=subprocess.DEVNULL)
+        return r.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def display_name(s):
@@ -188,7 +217,7 @@ def physical_keys_down(keyvals):
 def read_gtk_bookmarks():
     """Bookmarks shared with Nemo / the GTK file chooser."""
     result = []
-    fn = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "gtk-3.0", "bookmarks")
+    fn = os.path.join(HOST_CONFIG, "gtk-3.0", "bookmarks")
     try:
         with open(fn, encoding="utf-8") as f:
             for line in f:
@@ -206,7 +235,28 @@ def read_gtk_bookmarks():
 
 # ---------------------------------------------------------------- terminal
 
+_terminal = []
+
+
 def terminal_command():
+    if not _terminal:
+        _terminal.append(_find_terminal())
+    return _terminal[0]
+
+
+def _find_terminal():
+    if IN_FLATPAK:  # the desktop's settings aren't readable from the sandbox; ask the host
+        import subprocess
+        try:
+            r = subprocess.run(host_argv(["gsettings", "get", "org.cinnamon.desktop.default-applications.terminal",
+                                          "exec"]), capture_output=True, text=True, timeout=5,
+                               stdin=subprocess.DEVNULL)
+            term = r.stdout.strip().strip("'")
+            if term and host_which([term]):
+                return term
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return host_which(["x-terminal-emulator", "gnome-terminal", "xfce4-terminal", "konsole", "xterm"])
     try:
         src = Gio.SettingsSchemaSource.get_default()
         for schema in ("org.cinnamon.desktop.default-applications.terminal",

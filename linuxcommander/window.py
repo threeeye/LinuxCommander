@@ -15,7 +15,8 @@ from .sites import SiteManager
 from .tray import TrayIcon
 
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "linux-commander.svg")
-from .utils import HOME, display_name, hotlist_label, physical_keys_down, read_gtk_bookmarks, terminal_argv
+from .utils import (HOME, IN_FLATPAK, display_name, host_argv, hotlist_label, physical_keys_down,
+                    read_gtk_bookmarks, terminal_argv)
 from .viewer import Viewer
 
 CSS = b"""
@@ -42,8 +43,42 @@ ALT = Gdk.ModifierType.MOD1_MASK
 
 
 def _spawn(argv, cwd, shell=False):
+    if IN_FLATPAK:  # run it on the real system, not inside the sandbox
+        argv, shell = host_argv(["sh", "-c", argv] if shell else argv, cwd), False
     proc = subprocess.Popen(argv, cwd=cwd, shell=shell, start_new_session=True, stdin=subprocess.DEVNULL)
     threading.Thread(target=proc.wait, daemon=True).start()  # reap the child
+
+
+def _is_program(path):
+    """A compiled program (ELF). Scripts are opened like documents, as the desktop does."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def _portal_open_file(parent, path, ask=False):
+    """Open a file with the desktop's apps through the OpenURI portal (used inside Flatpak).
+    ask=True shows the desktop's application chooser."""
+    try:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    except OSError as e:
+        dialogs.error(parent, "Could not open file", e.strerror)
+        return
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        fds = Gio.UnixFDList.new()
+        idx = fds.append(fd)
+        args = GLib.Variant("(sha{sv})", ("", idx, {"ask": GLib.Variant("b", ask),
+                                                     "writable": GLib.Variant("b", True)}))
+        bus.call_with_unix_fd_list_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                                        "org.freedesktop.portal.OpenURI", "OpenFile", args,
+                                        GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, -1, fds, None)
+    except GLib.Error as e:
+        dialogs.error(parent, "Could not open file", e.message)
+    finally:
+        os.close(fd)
 
 
 class MainWindow(Gtk.ApplicationWindow):
@@ -583,6 +618,12 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def open_file(self, path):
         gfile = Gio.File.new_for_path(path)
+        if IN_FLATPAK:  # the sandbox doesn't know the desktop's apps: let the real system open it
+            if os.access(path, os.X_OK) and not os.path.isdir(path) and _is_program(path):
+                _spawn([path], os.path.dirname(path))
+            else:
+                _spawn(["xdg-open", path], os.path.dirname(path))
+            return
         try:
             Gio.AppInfo.launch_default_for_uri(gfile.get_uri(), self._launch_ctx())
         except GLib.Error as e:
@@ -596,6 +637,9 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def open_with(self, path):
         gfile = Gio.File.new_for_path(path)
+        if IN_FLATPAK:
+            _portal_open_file(self, path, ask=True)  # the desktop's own "Open With" chooser
+            return
         d = Gtk.AppChooserDialog.new(self, Gtk.DialogFlags.MODAL, gfile)
         if d.run() == Gtk.ResponseType.OK:
             app = d.get_app_info()
@@ -610,6 +654,12 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def edit_file(self, path):
         gfile = Gio.File.new_for_path(path)
+        if IN_FLATPAK:  # the desktop's default text editor, on the real system
+            script = ('app=$(xdg-mime query default text/plain 2>/dev/null); '
+                      'if [ -n "$app" ] && command -v gtk-launch >/dev/null; then exec gtk-launch "$app" "$1"; '
+                      'else exec xdg-open "$1"; fi')
+            _spawn(["sh", "-c", script, "sh", path], os.path.dirname(path))
+            return
         app = Gio.AppInfo.get_default_for_type("text/plain", False)
         try:
             if app:
@@ -1020,6 +1070,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._popup(menu, panel.tree, event)
 
     def _open_in_fm(self, path):
+        if IN_FLATPAK:
+            _spawn(["xdg-open", path], path)
+            return
         try:
             Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), self._launch_ctx())
         except GLib.Error as e:
@@ -1193,7 +1246,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def act_about(self):
         d = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME,
                             version=updates.version_string(), website=f"https://github.com/{REPO}",
-                            website_label="GitHub page",
+                            website_label="GitHub page", license_type=Gtk.License.GPL_3_0,
                             logo=GdkPixbuf.Pixbuf.new_from_file_at_size(ICON_FILE, 128, 128),
                             comments="A dual-pane, keyboard-driven file manager\ninspired by Total Commander.")
         d.run()

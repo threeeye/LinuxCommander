@@ -6,7 +6,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Pango", "1.0")
 
-__version__ = "0.2.0"
-APP_ID = "io.github.linuxcommander"
+__version__ = "0.2.1"
+APP_ID = "io.github.threeeye.LinuxCommander"  # also the Flatpak ID
 APP_NAME = "Linux Commander"
 REPO = "threeeye/LinuxCommander"  # GitHub owner/name, used by Help → Check for Updates

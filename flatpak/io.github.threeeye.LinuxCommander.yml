@@ -1,0 +1,71 @@
+# Flatpak build recipe for Linux Commander.
+#   Build and install locally:  flatpak/build.sh
+#   (or: flatpak run org.flatpak.Builder --user --install --force-clean build-dir flatpak/io.github.threeeye.LinuxCommander.yml)
+id: io.github.threeeye.LinuxCommander
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: linux-commander
+
+finish-args:
+  # X11: the tray icon (GtkStatusIcon) and Right Alt/Right Shift detection need it
+  - --socket=x11
+  - --share=ipc
+  - --device=dri
+  # A file manager works on all your files
+  - --filesystem=host
+  # SSH/SFTP and USB drives are handled by the system's GVFS service
+  - --filesystem=xdg-run/gvfs
+  - --filesystem=xdg-run/gvfsd
+  - --talk-name=org.gtk.vfs.*
+  # Terminal (F9), the command line, the editor (F4) and ssh run on the real system
+  - --talk-name=org.freedesktop.Flatpak
+  # Tray icon on desktops with a StatusNotifier host
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Help → Check for Updates
+  - --share=network
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gtk-doc
+  - '*.la'
+  - '*.a'
+
+modules:
+  # The viewer's syntax highlighting uses GtkSourceView 4 (GTK 3); the GNOME runtime only ships version 5.
+  - name: gtksourceview4
+    buildsystem: meson
+    config-opts:
+      - -Dvapi=false
+      - -Dgtk_doc=false
+      - -Dinstall_tests=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gtksourceview/4.8/gtksourceview-4.8.4.tar.xz
+        sha256: 7ec9d18fb283d1f84a3a3eff3b7a72b09a10c9c006597b3fbabbb5958420a87d
+    cleanup:
+      - /bin
+      - /share/gtksourceview-4/styles/*.rng
+
+  - name: linux-commander
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/linux-commander /app/bin
+      - cp -r linuxcommander /app/share/linux-commander/
+      - find /app/share/linux-commander -name __pycache__ -prune -exec rm -rf {} +
+      - python3 -m compileall -q /app/share/linux-commander
+      - install -Dm755 flatpak/linux-commander.sh /app/bin/linux-commander
+      - install -Dm644 flatpak/io.github.threeeye.LinuxCommander.desktop -t /app/share/applications
+      - install -Dm644 flatpak/io.github.threeeye.LinuxCommander.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 linuxcommander/data/linux-commander.svg /app/share/icons/hicolor/scalable/apps/io.github.threeeye.LinuxCommander.svg
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.threeeye.LinuxCommander
+    sources:
+      # Local build from this folder. For Flathub this becomes a git source with a tag and commit.
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - build-dir
+          - .flatpak-builder
+          - repo

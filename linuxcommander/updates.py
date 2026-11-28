@@ -17,7 +17,8 @@ import urllib.request
 
 from gi.repository import GLib, Gtk, Pango
 
-from . import APP_NAME, REPO, __version__
+from . import APP_ID, APP_NAME, REPO, __version__
+from .utils import IN_FLATPAK
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -32,6 +33,8 @@ def _git(*args, timeout=TIMEOUT):
 
 
 def is_git_checkout():
+    if IN_FLATPAK:
+        return False
     if not os.path.exists(os.path.join(SRC_DIR, ".git")):
         return False
     try:
@@ -181,6 +184,10 @@ class UpdateDialog(Gtk.Dialog):
                 self.add_button("_Update Now", self.RESP_UPDATE).get_style_context().add_class("suggested-action")
         elif res["latest"] is None:
             self._set("No releases published yet.", here + f" See {RELEASES_PAGE}")
+        elif res["newer"] and IN_FLATPAK:
+            self._set(f"Version {res['latest']} is available.",
+                      here + " Install it with Update Manager or Software Manager, or run:\n"
+                      f"flatpak update {APP_ID}", res["notes"].splitlines()[:40] if res["notes"] else None)
         elif res["newer"]:
             self._set(f"Version {res['latest']} is available.", here,
                       res["notes"].splitlines()[:40] if res["notes"] else None)

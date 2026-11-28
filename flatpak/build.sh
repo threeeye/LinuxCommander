@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Linux Commander - a dual-pane file manager inspired by Total Commander
+# Copyright (C) 2026 threeeye
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Build the Flatpak from this source folder and install it for the current user.
 #   flatpak/build.sh            build + install
 #   flatpak/build.sh --bundle   also write linux-commander.flatpak (a single file you can share)

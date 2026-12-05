@@ -38,7 +38,8 @@ def _git(*args, timeout=TIMEOUT):
 def is_git_checkout():
     if IN_FLATPAK:
         return False
-    if not os.path.exists(os.path.join(SRC_DIR, ".git")):
+    # The checkout root is the source folder or its parent (the repo keeps the app in Python/).
+    if not any(os.path.exists(os.path.join(d, ".git")) for d in (SRC_DIR, os.path.dirname(SRC_DIR))):
         return False
     try:
         return _git("rev-parse", "--is-inside-work-tree", timeout=5).stdout.strip() == "true"

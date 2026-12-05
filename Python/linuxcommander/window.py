@@ -242,6 +242,7 @@ class MainWindow(Gtk.ApplicationWindow):
         T("insert_name", "Name → Command Line", ["<Ctrl>Return", "<Ctrl>KP_Enter"], self.act_insert_name)
         T("insert_path", "Path → Command Line", ["<Ctrl>p"], self.act_insert_path)
         T("quick_search", "_Quick Search", ["<Ctrl>f"], lambda: ap().qs_start())
+        T("context_menu", "Context Menu", ["Menu", "<Shift>F10"], lambda: self.show_context_menu(ap(), None))
 
     # ================================================================ building
 
@@ -1044,6 +1045,13 @@ class MainWindow(Gtk.ApplicationWindow):
         self._menus = [menu]
         if event is not None:
             menu.popup_at_pointer(event)
+        elif isinstance(widget, Gtk.TreeView) and widget.get_cursor()[0] is not None:
+            # Menu key / Shift+F10: open under the start of the cursor row's name
+            rect = widget.get_background_area(widget.get_cursor()[0], None)
+            x, y = widget.convert_bin_window_to_widget_coords(rect.x, rect.y)
+            anchor = Gdk.Rectangle()
+            anchor.x, anchor.y, anchor.width, anchor.height = x + 24, y, 1, rect.height
+            menu.popup_at_rect(widget.get_window(), anchor, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
         else:
             menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
 

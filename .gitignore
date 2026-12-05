@@ -6,15 +6,12 @@ build/
 dist/
 .venv/
 
+# Rust
+target/
+
 # Editors / tools
 .vscode/
 .idea/
 .claude/
 *.swp
 *~
-
-# Flatpak builds
-build-dir/
-.flatpak-builder/
-repo/
-*.flatpak

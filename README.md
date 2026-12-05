@@ -8,7 +8,7 @@ There are two versions with the same features and keys. Both use the same settin
 | Folder | Version | Notes |
 |---|---|---|
 | [Python/](Python/README.md) | Python 3 + GTK 3 (PyGObject) | The released version (v0.2.x); runs without building |
-| [Rust/](Rust/README.md) | Rust + GTK 4 (gtk4-rs) | The rewrite (v0.3.0); build it with cargo |
+| [Rust/](Rust/README.md) | Rust + GTK 4 (gtk4-rs) | The rewrite (v0.3.x); build it with cargo |
 
 ## Install
 

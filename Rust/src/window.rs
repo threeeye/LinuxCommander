@@ -92,6 +92,8 @@ pub struct Win {
     tray: RefCell<Option<crate::tray::Tray>>,
     restoring: Cell<bool>,
     hidden_to_tray: Cell<bool>,
+    /// Whether the window was maximized when it was hidden to the tray (hiding forgets it).
+    was_maximized: Cell<bool>,
 }
 
 fn parse_accel(a: &str) -> Option<(gdk::Key, gdk::ModifierType)> {
@@ -117,9 +119,6 @@ impl Win {
         window.set_icon_name(Some("linux-commander"));
         let (w, h) = config.window_size;
         window.set_default_size(w, h);
-        if config.maximized {
-            window.maximize();
-        }
 
         let display = gdk::Display::default().expect("display");
         let provider = gtk::CssProvider::new();
@@ -161,6 +160,7 @@ impl Win {
             tray: RefCell::new(None),
             restoring: Cell::new(false),
             hidden_to_tray: Cell::new(false),
+            was_maximized: Cell::new(false),
         });
         win.active_side.set(win.config.borrow().active_side);
         win.define_actions();
@@ -514,6 +514,9 @@ impl Win {
         });
 
         self.window.present();
+        if self.config.borrow().maximized {
+            self.maximize_when_shown();
+        }
         self.ready.set(true);
         let p = self.panel_for_side(self.active_side.get());
         self.focus_panel(&p);
@@ -1874,9 +1877,39 @@ impl Win {
             self.window.minimize();
             return;
         }
+        self.was_maximized.set(self.window.is_maximized());
         self.hidden_to_tray.set(true);
         self.window.set_visible(false);
         self.update_tray_visibility();
+    }
+
+    /// Maximize once the window is on screen. A maximize asked for before the window is mapped (at
+    /// startup, or while coming back from the tray) is ignored by the window manager.
+    fn maximize_when_shown(self: &Rc<Self>) {
+        let win = self.window.clone();
+        if win.is_mapped() {
+            glib::idle_add_local_once(move || win.maximize());
+            return;
+        }
+        let id: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::new(RefCell::new(None));
+        let id2 = id.clone();
+        *id.borrow_mut() = Some(self.window.connect_map(move |w| {
+            if let Some(h) = id2.borrow_mut().take() {
+                w.disconnect(h);
+            }
+            let w = w.clone();
+            glib::idle_add_local_once(move || w.maximize());
+        }));
+    }
+
+    /// A second start of the program: bring this window back, from the tray if it is hidden there.
+    pub fn bring_to_front(self: &Rc<Self>) {
+        if self.hidden_to_tray.get() || !self.window.is_visible() {
+            self.restore_from_tray();
+        } else {
+            self.window.unminimize();
+            self.window.present();
+        }
     }
 
     fn restore_from_tray(self: &Rc<Self>) {
@@ -1887,6 +1920,9 @@ impl Win {
         self.window.set_visible(true);
         self.window.unminimize();
         self.window.present();
+        if self.was_maximized.get() {
+            self.maximize_when_shown();
+        }
         self.raise_dialogs(None);
         self.update_tray_visibility();
         let w = Rc::downgrade(self);
@@ -2042,6 +2078,8 @@ impl Win {
             if width > 0 {
                 c.pane_ratio = self.paned.position() as f64 / width as f64;
             }
+        } else if self.hidden_to_tray.get() {
+            c.maximized = self.was_maximized.get(); // quit from the tray
         }
         c.save();
     }

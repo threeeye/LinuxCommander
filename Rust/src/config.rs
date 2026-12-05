@@ -212,6 +212,9 @@ impl Config {
                 *cfg.bool_mut(key).unwrap() = b;
             }
         }
+        if let Some(b) = m.get("maximized").and_then(Value::as_bool) {
+            cfg.maximized = b;
+        }
         if let Some(Value::Array(sides)) = m.get("tabs")
             && sides.len() == 2
         {

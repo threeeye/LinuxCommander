@@ -91,8 +91,7 @@ fn main() -> glib::ExitCode {
     app.connect_activate(move |app| {
         // a second start only brings the existing window to the front
         if let Some(existing) = w.borrow().as_ref() {
-            existing.window.set_visible(true);
-            existing.window.present();
+            existing.bring_to_front();
             return;
         }
         *w.borrow_mut() = Some(window::Win::new(app));
